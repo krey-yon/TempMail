@@ -83,7 +83,12 @@ Create a new temporary email address.
 ```
 POST /api/emails
 Content-Type: application/json
+x-dashboard-token: <DASHBOARD_CREATE_TOKEN>
 ```
+
+The header must match `DASHBOARD_CREATE_TOKEN`. A missing or wrong token returns
+`401` and creates nothing. The public website sends it from its own server. The
+browser does not have this secret.
 
 **Request Body:**
 ```json
@@ -642,7 +647,7 @@ To parse:
 // Create email address
 const res = await fetch('http://localhost:3000/api/emails', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'x-dashboard-token': process.env.DASHBOARD_CREATE_TOKEN },
     body: JSON.stringify({ username: 'myuser' })
 });
 const { data } = await res.json();
@@ -668,6 +673,7 @@ await fetch('http://localhost:3000/api/emails/myuser%40mail.kreyon.in/550e8400-e
 # Create email
 curl -X POST http://localhost:3000/api/emails \
   -H "Content-Type: application/json" \
+  -H "x-dashboard-token: $DASHBOARD_CREATE_TOKEN" \
   -d '{"username": "testuser"}'
 
 # List emails
@@ -689,10 +695,15 @@ curl -X DELETE "http://localhost:3000/api/emails/testuser%40mail.kreyon.in/550e8
 ### Python
 
 ```python
+import os
 import requests
 
 # Create email
-res = requests.post('http://localhost:3000/api/emails', json={'username': 'testuser'})
+res = requests.post(
+    'http://localhost:3000/api/emails',
+    json={'username': 'testuser'},
+    headers={'x-dashboard-token': os.environ['DASHBOARD_CREATE_TOKEN']},
+)
 address = res.json()['data']['address']
 
 # Get emails

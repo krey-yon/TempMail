@@ -168,6 +168,7 @@ For checks without PostgreSQL, run `cargo test --workspace`.
 | `MAIL_DOMAIN` | `xelio.me` | Email domain |
 | `SMTP_PORT` | `25` | SMTP port |
 | `MAX_EMAIL_SIZE_BYTES` | `2097152` | SMTP message cap; accepted range 64 KiB - 25 MiB |
+| `DASHBOARD_CREATE_TOKEN` | (empty) | Required secret for `POST /api/emails`, sent as `x-dashboard-token`. Empty rejects every create |
 | `TURNSTILE_ENABLED` | `false` | Require a Turnstile token on `POST /api/emails` |
 | `TURNSTILE_SITE_KEY` | (empty) | Public widget key, also used by the frontend |
 | `TURNSTILE_SECRET_KEY` | (empty) | Server-only verification secret |
@@ -188,8 +189,9 @@ Allowed origins: `https://www.xelio.me`, `localhost:*`
 
 ## Request inspector (abuse triage)
 
-Mailbox creation is unauthenticated by design, so the API can be driven directly
-by scripts even when the web app shows no traffic. To make that attributable, the
+`POST /api/emails` requires `x-dashboard-token` matching `DASHBOARD_CREATE_TOKEN`.
+The xelio.me server holds that secret and is the only caller. A direct script
+receives 401. To make attempts attributable, the
 HTTP service keeps a bounded in-memory log of recent requests and exposes it
 behind the admin token:
 

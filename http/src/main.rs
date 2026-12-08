@@ -45,18 +45,8 @@ fn mailbox_token_from_headers(headers: &HeaderMap) -> Option<String> {
     Some(bearer.to_string())
 }
 
-pub(crate) fn admin_authorized(headers: &HeaderMap) -> bool {
-    let Ok(expected) = env::var("ADMIN_TOKEN") else {
-        return false;
-    };
-    if expected.is_empty() {
-        return false;
-    }
-    let presented = headers
-        .get("x-admin-token")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    if expected.len() != presented.len() {
+fn tokens_equal(expected: &str, presented: &str) -> bool {
+    if expected.is_empty() || expected.len() != presented.len() {
         return false;
     }
     expected
@@ -64,6 +54,31 @@ pub(crate) fn admin_authorized(headers: &HeaderMap) -> bool {
         .zip(presented.bytes())
         .fold(0u8, |acc, (a, b)| acc | (a ^ b))
         == 0
+}
+
+pub(crate) fn admin_authorized(headers: &HeaderMap) -> bool {
+    let Ok(expected) = env::var("ADMIN_TOKEN") else {
+        return false;
+    };
+    let presented = headers
+        .get("x-admin-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    tokens_equal(&expected, presented)
+}
+
+/// `POST /api/emails` is only for the xelio.me server. The browser never sees
+/// this secret. An unset token fails closed so a missed Coolify variable cannot
+/// leave mailbox creation public again.
+pub(crate) fn dashboard_authorized(headers: &HeaderMap) -> bool {
+    let Ok(expected) = env::var("DASHBOARD_CREATE_TOKEN") else {
+        return false;
+    };
+    let presented = headers
+        .get("x-dashboard-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    tokens_equal(&expected, presented)
 }
 
 async fn require_mailbox_token(
@@ -197,6 +212,17 @@ async fn create_email_inner(
                 .into_response();
         }
     };
+
+    if !dashboard_authorized(headers) {
+        warn!(ip = %ip, "mailbox creation rejected: dashboard token missing");
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(ApiResponse::<EmailAddress>::error(
+                "Dashboard authorization required".to_string(),
+            )),
+        )
+            .into_response();
+    }
 
     // Human verification. Disabled by default so the rollout is one env change
     // and the rollback is the same env change.
@@ -610,6 +636,14 @@ async fn main() {
     } else {
         warn!("Turnstile verification is disabled (TURNSTILE_ENABLED is not true)");
     }
+    match env::var("DASHBOARD_CREATE_TOKEN") {
+        Ok(token) if !token.is_empty() => {
+            info!("Mailbox creation requires the dashboard token");
+        }
+        _ => warn!(
+            "DASHBOARD_CREATE_TOKEN is unset; POST /api/emails will reject every create"
+        ),
+    }
 
     // Abuse alerting: a no-op when ALERT_WEBHOOK_URL is unset.
     alerts::Alerter::from_env().spawn(db.clone(), access_log.clone());
@@ -689,6 +723,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dashboard_token_matches_only_the_configured_secret() {
+        assert!(!tokens_equal("", ""));
+        assert!(!tokens_equal("secret", "secret-nope"));
+        assert!(!tokens_equal("secret", ""));
+        assert!(tokens_equal("secret", "secret"));
+    }
+
+    #[test]
     fn test_api_response_success() {
         let response = ApiResponse::success("test data");
         assert!(response.success);
@@ -715,10 +757,16 @@ mod tests {
     #[ignore = "requires an isolated PostgreSQL database configured through DB_* variables"]
     async fn test_creation_conflicts_reuse_and_public_lifetime_stats() {
         async fn create(db: Arc<DatabaseClient>, username: &str) -> Response {
+            let mut headers = HeaderMap::new();
+            if let Ok(token) = env::var("DASHBOARD_CREATE_TOKEN") {
+                if !token.is_empty() {
+                    headers.insert("x-dashboard-token", token.parse().unwrap());
+                }
+            }
             create_email(
                 State(db),
                 Extension(Arc::new(turnstile::Turnstile::disabled())),
-                HeaderMap::new(),
+                headers,
                 Json(CreateEmailRequest::new(username)),
             )
             .await
