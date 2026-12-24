@@ -75,7 +75,9 @@ inside PostgreSQL. Hosted PostgreSQL remains supported with `DB_SSLMODE=require`
 Starting an empty local database does not import the hosted database's data.
 
 The single-container deployment requires `DB_PASSWORD` to be set explicitly;
-use a strong, unique value rather than a default or development password.
+use a strong, unique value rather than a default or development password. Its
+health check requires both HTTP readiness and the SMTP listener; if either
+service exits, the container stops so the deployment can restart it.
 
 ```bash
 # Build

@@ -31,6 +31,9 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y \
     ca-certificates \
     openssl \
+    curl \
+    netcat-openbsd \
+    tini \
     && rm -rf /var/lib/apt/lists/*
 
 # Create non-root user
@@ -39,14 +42,18 @@ RUN useradd -m -u 1000 appuser
 # Copy binaries from builder
 COPY --from=builder /app/target/release/smtp /app/smtp
 COPY --from=builder /app/target/release/http /app/http
+COPY scripts/run-services.sh /usr/local/bin/run-services
 
 # Change ownership
-RUN chown -R appuser:appuser /app
+RUN chmod 755 /usr/local/bin/run-services && chown -R appuser:appuser /app
 
 USER appuser
 
 # Expose ports
 EXPOSE 25 3000
 
-# Default: run both services
-CMD ["sh", "-c", "/app/smtp & /app/http"]
+HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:3000/readyz && nc -z 127.0.0.1 25 || exit 1
+
+ENTRYPOINT ["/usr/bin/tini", "-g", "--"]
+CMD ["/usr/local/bin/run-services"]
