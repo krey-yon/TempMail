@@ -41,7 +41,7 @@ flowchart TB
 - SMTP server for receiving emails
 - REST API for email management
 - UUID-based identifiers
-- Rate limiting (100 req/sec, burst 150)
+- Rate limiting (200 req/sec, burst 250)
 - Analytics tracking
 - Mailboxes expire after 24 hours; deleted or expired usernames can be reused
 - Lifetime counter of successfully created addresses, including reused names
