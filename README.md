@@ -74,6 +74,9 @@ Changing the password after volume initialization also requires changing it
 inside PostgreSQL. Hosted PostgreSQL remains supported with `DB_SSLMODE=require`.
 Starting an empty local database does not import the hosted database's data.
 
+The single-container deployment requires `DB_PASSWORD` to be set explicitly;
+use a strong, unique value rather than a default or development password.
+
 ```bash
 # Build
 cargo build --release
