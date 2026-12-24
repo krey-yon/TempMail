@@ -9,7 +9,7 @@ services:
     restart: always
     environment:
       POSTGRES_USER: tempmail
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-tempmail_secret}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
       POSTGRES_DB: tempmail
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -32,11 +32,12 @@ services:
     environment:
       DB_HOST: db
       DB_USER: tempmail
-      DB_PASSWORD: ${DB_PASSWORD:-tempmail_secret}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
       DB_NAME: tempmail
       DB_PORT: "5432"
       DB_SSLMODE: disable
       RUST_LOG: ${RUST_LOG:-info}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
       DASHBOARD_CREATE_TOKEN: ${DASHBOARD_CREATE_TOKEN:-}
     ports:
       - "25:25"

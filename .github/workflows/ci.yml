@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tempmail
+          POSTGRES_PASSWORD: tempmail_test
+          POSTGRES_DB: tempmail_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tempmail -d tempmail_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DB_HOST: 127.0.0.1
+      DB_USER: tempmail
+      DB_PASSWORD: tempmail_test
+      DB_NAME: tempmail_test
+      DB_PORT: 5432
+      DB_SSLMODE: disable
+      MAIL_DOMAIN: xelio.me
+      DASHBOARD_CREATE_TOKEN: ci-test-token
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Check formatting
+        run: >-
+          rustfmt --check --edition 2021 --config skip_children=true
+          http/src/main.rs http/src/proxy.rs http/src/access_log.rs
+          http/src/admin_panel.rs
+      - name: Run Clippy on HTTP crate
+        run: >-
+          cargo clippy -p http@0.1.0 --all-targets --no-deps --
+          -D warnings -A clippy::unnecessary_sort_by
+          -A clippy::enum_variant_names -A clippy::await_holding_lock
+      - name: Run tests, including PostgreSQL lifecycle tests
+        run: cargo test --workspace -- --include-ignored --test-threads=1

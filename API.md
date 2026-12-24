@@ -65,6 +65,8 @@ Base URL:
 GET /
 ```
 
+This is a liveness check and does not verify the database connection.
+
 **Response (200 OK):**
 ```json
 {
@@ -73,6 +75,10 @@ GET /
     "error": null
 }
 ```
+
+`GET /readyz` returns `200 OK` only when PostgreSQL responds to a lightweight
+query; otherwise it returns `503 Service Unavailable`. Use it for deployment
+readiness checks.
 
 ---
 
@@ -571,9 +577,12 @@ All HTTP API responses follow this structure:
 - **Limit:** 200 requests per second per IP address
 - **Burst:** Up to 250 requests
 - **Status:** Enabled
-- **Implementation:** tower-governor with SmartIpKeyExtractor
+- **Implementation:** tower-governor with a trusted-proxy-aware key extractor
 
-Note: Rate limiting requires proxy headers (X-Forwarded-For, X-Real-IP) when behind a reverse proxy.
+The socket peer IP is used unless it matches an IP or CIDR in
+`TRUSTED_PROXY_CIDRS`. For a trusted peer, the first valid `X-Forwarded-For`
+entry or `X-Real-IP` is used. Configure only proxies that sanitize these headers;
+with no trusted networks configured, forwarded headers are ignored.
 
 ---
 
@@ -594,6 +603,7 @@ The API allows requests from:
 | DB_NAME | (required) | PostgreSQL database name |
 | DB_PORT | 5432 | PostgreSQL database port |
 | DB_SSLMODE | require | PostgreSQL SSL mode |
+| TRUSTED_PROXY_CIDRS | (empty) | Comma-separated trusted proxy IPs/CIDRs |
 | MAIL_DOMAIN | mail.kreyon.in | Domain for email addresses (xelio.me in production) |
 | SMTP_PORT | 25 | SMTP server port |
 | RUST_LOG | info | Logging level |

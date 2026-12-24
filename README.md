@@ -41,7 +41,7 @@ flowchart TB
 - SMTP server for receiving emails
 - REST API for email management
 - UUID-based identifiers
-- Rate limiting (100 req/sec, burst 150)
+- Rate limiting (200 req/sec, burst 250)
 - Analytics tracking
 - Mailboxes expire after 24 hours; deleted or expired usernames can be reused
 - Lifetime counter of successfully created addresses, including reused names
@@ -74,6 +74,11 @@ Changing the password after volume initialization also requires changing it
 inside PostgreSQL. Hosted PostgreSQL remains supported with `DB_SSLMODE=require`.
 Starting an empty local database does not import the hosted database's data.
 
+The single-container deployment requires `DB_PASSWORD` to be set explicitly;
+use a strong, unique value rather than a default or development password. Its
+health check requires both HTTP readiness and the SMTP listener; if either
+service exits, the container stops so the deployment can restart it.
+
 ```bash
 # Build
 cargo build --release
@@ -87,7 +92,8 @@ cargo run --package smtp    # SMTP on :1025 with the local settings above
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/` | Health check |
+| GET | `/` | HTTP liveness check |
+| GET | `/readyz` | Readiness check (requires PostgreSQL) |
 | POST | `/api/emails` | Create email address |
 | GET | `/api/emails` | List all addresses |
 | GET | `/api/emails/:address` | Get emails for address |
@@ -165,6 +171,7 @@ For checks without PostgreSQL, run `cargo test --workspace`.
 | `DB_NAME` | (required) | Database name |
 | `DB_PORT` | `5432` | PostgreSQL port |
 | `DB_SSLMODE` | `prefer` | `disable`, `prefer`, or `require` |
+| `TRUSTED_PROXY_CIDRS` | (empty) | Trusted proxy IPs/CIDRs allowed to supply forwarded client IP headers |
 | `MAIL_DOMAIN` | `xelio.me` | Email domain |
 | `SMTP_PORT` | `25` | SMTP port |
 | `MAX_EMAIL_SIZE_BYTES` | `2097152` | SMTP message cap; accepted range 64 KiB - 25 MiB |
@@ -207,9 +214,11 @@ with `ip`, `ua`, `status`, and `ms`, and rate-limited requests log a `rate
 limited` warning, so the Coolify log stream keeps carrying attribution data
 after the in-memory buffer rotates.
 
-Client IP is read from `X-Forwarded-For` (first entry), then `X-Real-IP`. This is
-only safe because Coolify's Traefik replaces inbound `X-Forwarded-For` with the
-peer address instead of trusting it; keep that behaviour if the proxy changes.
+The API uses the socket peer address by default. Set `TRUSTED_PROXY_CIDRS` to a
+comma-separated list of trusted proxy IPs/CIDRs to use `X-Forwarded-For` (first
+valid entry) or `X-Real-IP`. Only include proxies that overwrite or sanitize
+these headers; otherwise clients may spoof their rate-limit identity. When
+unset, forwarded headers are ignored.
 
 The buffer holds the newest 10,000 requests and resets on deploy. Geo lookup uses
 ip-api.com in batches of 100 unique IPs (max 500 per request) with a 24-hour
