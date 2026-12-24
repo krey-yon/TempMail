@@ -137,6 +137,22 @@ async fn root() -> Json<ApiResponse<&'static str>> {
     Json(ApiResponse::success("Temp Mail HTTP API is running"))
 }
 
+async fn readyz(State(db): State<Arc<DatabaseClient>>) -> StatusCode {
+    match db.pool.get().await {
+        Ok(client) => match client.simple_query("SELECT 1").await {
+            Ok(_) => StatusCode::OK,
+            Err(error) => {
+                error!(%error, "Readiness database check failed");
+                StatusCode::SERVICE_UNAVAILABLE
+            }
+        },
+        Err(error) => {
+            error!(%error, "Readiness database connection failed");
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+    }
+}
+
 /// Records one mailbox-creation attempt for durable attribution.
 ///
 /// The in-memory access log is a live view for the panel; this row survives
@@ -690,6 +706,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/", get(root))
+        .route("/readyz", get(readyz))
         .route("/abuse", get(pages::abuse))
         .route("/.well-known/security.txt", get(pages::security_txt))
         .route("/admin", get(admin_page))
@@ -794,6 +811,7 @@ mod tests {
             "use an isolated test database"
         );
         let db = Arc::new(DatabaseClient::connect().await.unwrap());
+        assert_eq!(readyz(State(db.clone())).await, StatusCode::OK);
         let baseline = db.get_total_stats().await.unwrap().total_addresses_created;
         let suffix = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

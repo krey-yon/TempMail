@@ -90,7 +90,8 @@ cargo run --package smtp    # SMTP on :1025 with the local settings above
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/` | Health check |
+| GET | `/` | HTTP liveness check |
+| GET | `/readyz` | Readiness check (requires PostgreSQL) |
 | POST | `/api/emails` | Create email address |
 | GET | `/api/emails` | List all addresses |
 | GET | `/api/emails/:address` | Get emails for address |

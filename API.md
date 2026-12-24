@@ -65,6 +65,8 @@ Base URL:
 GET /
 ```
 
+This is a liveness check and does not verify the database connection.
+
 **Response (200 OK):**
 ```json
 {
@@ -73,6 +75,10 @@ GET /
     "error": null
 }
 ```
+
+`GET /readyz` returns `200 OK` only when PostgreSQL responds to a lightweight
+query; otherwise it returns `503 Service Unavailable`. Use it for deployment
+readiness checks.
 
 ---
 
