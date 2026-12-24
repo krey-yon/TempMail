@@ -37,6 +37,7 @@ services:
       DB_PORT: "5432"
       DB_SSLMODE: disable
       RUST_LOG: ${RUST_LOG:-info}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
       DASHBOARD_CREATE_TOKEN: ${DASHBOARD_CREATE_TOKEN:-}
     ports:
       - "25:25"

@@ -23,6 +23,7 @@ services:
       - DB_PORT=${DB_PORT:-5432}
       - DB_SSLMODE=${DB_SSLMODE:-require}
       - RUST_LOG=${RUST_LOG:-info}
+      - TRUSTED_PROXY_CIDRS=${TRUSTED_PROXY_CIDRS:-}
     ports:
       - "${HTTP_PORT:-3000}:3000"
     healthcheck:

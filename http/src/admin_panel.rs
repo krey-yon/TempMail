@@ -20,13 +20,14 @@ use std::{
 };
 
 use axum::{
-    extract::{Extension, Form, Query},
+    extract::{ConnectInfo, Extension, Form, Query},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
 
 use crate::access_log::{self, AccessLog, Enriched, Geo};
+use crate::proxy::TrustedProxyConfig;
 
 const COOKIE_NAME: &str = "xelio_panel";
 const SESSION_TTL: Duration = Duration::from_secs(12 * 60 * 60);
@@ -1108,12 +1109,17 @@ pub async fn page(
     }
 }
 
-pub async fn login(headers: HeaderMap, Form(form): Form<LoginForm>) -> Response {
+pub async fn login(
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    Extension(trusted_proxies): Extension<Arc<TrustedProxyConfig>>,
+    headers: HeaderMap,
+    Form(form): Form<LoginForm>,
+) -> Response {
     let Some(expected) = configured_password() else {
         return render_disabled();
     };
 
-    let ip = access_log::client_ip(&headers);
+    let ip = access_log::client_ip(&headers, Some(peer.ip()), &trusted_proxies);
     if too_many_failures(&ip) {
         tracing::warn!(ip = %ip, "admin panel login blocked");
         return render_too_many();
@@ -1148,7 +1154,11 @@ pub async fn login(headers: HeaderMap, Form(form): Form<LoginForm>) -> Response 
     }
 }
 
-pub async fn logout(headers: HeaderMap) -> Response {
+pub async fn logout(
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    Extension(trusted_proxies): Extension<Arc<TrustedProxyConfig>>,
+    headers: HeaderMap,
+) -> Response {
     if configured_password().is_none() {
         return render_disabled();
     }
@@ -1156,7 +1166,10 @@ pub async fn logout(headers: HeaderMap) -> Response {
     if let Some(token) = cookie_token(&headers) {
         destroy_session(&token);
     }
-    tracing::info!(ip = %access_log::client_ip(&headers), "admin panel logout");
+    tracing::info!(
+        ip = %access_log::client_ip(&headers, Some(peer.ip()), &trusted_proxies),
+        "admin panel logout"
+    );
 
     let mut response = StatusCode::SEE_OTHER.into_response();
     response

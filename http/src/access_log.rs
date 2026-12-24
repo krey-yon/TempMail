@@ -5,11 +5,8 @@
 //! bounded ring buffer of recent requests and exposes it behind the admin
 //! token, with optional IP geolocation enrichment.
 //!
-//! Client IP comes from the reverse proxy. Coolify's Traefik replaces
-//! `X-Forwarded-For` with the peer address (it does not trust client-supplied
-//! values), which is why taking the first entry is safe here. If the deployment
-//! ever changes to a proxy that appends instead of replacing, inbound
-//! `X-Forwarded-For` must be stripped at the edge or this becomes spoofable.
+//! Forwarded client IP headers are used only when the direct peer belongs to a
+//! network configured in `TRUSTED_PROXY_CIDRS`.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -19,12 +16,14 @@ use std::{
 
 use axum::{
     body::Body,
-    extract::{Extension, Query, Request, State},
+    extract::{ConnectInfo, Extension, Query, Request, State},
     http::{HeaderMap, StatusCode},
     middleware::Next,
     response::{IntoResponse, Json, Response},
 };
 use serde::{Deserialize, Serialize};
+
+use crate::proxy::TrustedProxyConfig;
 
 use crate::types::ApiResponse;
 
@@ -313,29 +312,13 @@ impl AccessLog {
     }
 }
 
-/// Extract the client IP supplied by the trusted reverse proxy.
-pub fn client_ip(headers: &HeaderMap) -> String {
-    let forwarded = headers
-        .get("x-forwarded-for")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| {
-            value
-                .split(',')
-                .map(str::trim)
-                .find(|part| part.parse::<std::net::IpAddr>().is_ok())
-        });
-    if let Some(ip) = forwarded {
-        return ip.to_string();
-    }
-    if let Some(ip) = headers
-        .get("x-real-ip")
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|value| value.parse::<std::net::IpAddr>().is_ok())
-    {
-        return ip.to_string();
-    }
-    "unknown".to_string()
+pub fn client_ip(
+    headers: &HeaderMap,
+    peer: Option<std::net::IpAddr>,
+    trusted_proxies: &TrustedProxyConfig,
+) -> String {
+    peer.map(|peer| trusted_proxies.client_ip(headers, peer).to_string())
+        .unwrap_or_else(|| "unknown".to_string())
 }
 
 fn header_string(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -347,12 +330,16 @@ fn header_string(headers: &HeaderMap, name: &str) -> Option<String> {
 
 /// Records every request that reaches the router, including rate-limited ones.
 pub async fn record_request(
-    State(log): State<Arc<AccessLog>>,
+    State((log, trusted_proxies)): State<(Arc<AccessLog>, Arc<TrustedProxyConfig>)>,
     request: Request<Body>,
     next: Next,
 ) -> Response {
     let started = Instant::now();
-    let ip = client_ip(request.headers());
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<std::net::SocketAddr>>()
+        .map(|connect_info| connect_info.0.ip());
+    let ip = client_ip(request.headers(), peer, &trusted_proxies);
     let method = request.method().to_string();
     let path = request.uri().path().to_string();
     let user_agent = header_string(request.headers(), "user-agent").unwrap_or_default();
@@ -455,21 +442,43 @@ mod tests {
 
     #[test]
     fn prefers_first_forwarded_entry() {
+        let config = TrustedProxyConfig::parse("192.0.2.0/24").unwrap();
         let h = headers(&[("x-forwarded-for", "203.0.113.9, 10.0.0.1")]);
-        assert_eq!(client_ip(&h), "203.0.113.9");
+        assert_eq!(
+            client_ip(&h, Some("192.0.2.7".parse().unwrap()), &config),
+            "203.0.113.9"
+        );
     }
 
     #[test]
     fn falls_back_to_real_ip_then_unknown() {
+        let config = TrustedProxyConfig::parse("192.0.2.0/24").unwrap();
         let h = headers(&[("x-real-ip", "198.51.100.4")]);
-        assert_eq!(client_ip(&h), "198.51.100.4");
-        assert_eq!(client_ip(&HeaderMap::new()), "unknown");
+        assert_eq!(
+            client_ip(&h, Some("192.0.2.7".parse().unwrap()), &config),
+            "198.51.100.4"
+        );
+        assert_eq!(client_ip(&HeaderMap::new(), None, &config), "unknown");
     }
 
     #[test]
     fn ignores_garbage_forwarded_values() {
+        let config = TrustedProxyConfig::parse("192.0.2.0/24").unwrap();
         let h = headers(&[("x-forwarded-for", "not-an-ip, 198.51.100.7")]);
-        assert_eq!(client_ip(&h), "198.51.100.7");
+        assert_eq!(
+            client_ip(&h, Some("192.0.2.7".parse().unwrap()), &config),
+            "198.51.100.7"
+        );
+    }
+
+    #[test]
+    fn ignores_forwarded_headers_from_untrusted_peer() {
+        let config = TrustedProxyConfig::parse("192.0.2.0/24").unwrap();
+        let h = headers(&[("x-forwarded-for", "203.0.113.9")]);
+        assert_eq!(
+            client_ip(&h, Some("198.51.100.4".parse().unwrap()), &config),
+            "198.51.100.4"
+        );
     }
 
     #[test]

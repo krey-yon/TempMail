@@ -2,6 +2,7 @@ mod access_log;
 mod admin_panel;
 mod alerts;
 mod pages;
+mod proxy;
 mod scheduler;
 mod turnstile;
 mod types;
@@ -12,7 +13,7 @@ mod webhook;
 mod validation_properties;
 
 use axum::{
-    extract::{Extension, Path, State},
+    extract::{ConnectInfo, Extension, Path, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware,
     response::{Html, IntoResponse, Json, Response},
@@ -24,10 +25,9 @@ use database::database::{
 };
 use dotenv::dotenv;
 use std::env;
+use std::net::SocketAddr;
 use std::sync::Arc;
-use tower_governor::{
-    governor::GovernorConfigBuilder, key_extractor::SmartIpKeyExtractor, GovernorLayer,
-};
+use tower_governor::{governor::GovernorConfigBuilder, GovernorLayer};
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer};
 use tracing::{error, info, warn};
 use tracing_subscriber::fmt;
@@ -161,12 +161,14 @@ fn spawn_access_event(
 }
 
 async fn create_email(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     State(db): State<Arc<DatabaseClient>>,
+    Extension(trusted_proxies): Extension<Arc<proxy::TrustedProxyConfig>>,
     Extension(turnstile): Extension<Arc<turnstile::Turnstile>>,
     headers: HeaderMap,
     Json(payload): Json<CreateEmailRequest>,
 ) -> Response {
-    let ip = access_log::client_ip(&headers);
+    let ip = access_log::client_ip(&headers, Some(peer.ip()), &trusted_proxies);
     let user_agent = headers
         .get("user-agent")
         .and_then(|value| value.to_str().ok())
@@ -629,7 +631,15 @@ async fn main() {
 
     let db = Arc::new(DatabaseClient::connect().await.unwrap());
     let access_log = Arc::new(access_log::AccessLog::new(10_000));
+    let trusted_proxies = Arc::new(
+        proxy::TrustedProxyConfig::from_env()
+            .expect("TRUSTED_PROXY_CIDRS must contain valid IP addresses or CIDRs"),
+    );
     let turnstile = Arc::new(turnstile::Turnstile::from_env());
+    info!(
+        trusted_proxy_networks = trusted_proxies.network_count(),
+        "Loaded trusted proxy network configuration"
+    );
 
     if turnstile.enabled() {
         info!("Turnstile verification is enabled for POST /api/emails");
@@ -640,9 +650,7 @@ async fn main() {
         Ok(token) if !token.is_empty() => {
             info!("Mailbox creation requires the dashboard token");
         }
-        _ => warn!(
-            "DASHBOARD_CREATE_TOKEN is unset; POST /api/emails will reject every create"
-        ),
+        _ => warn!("DASHBOARD_CREATE_TOKEN is unset; POST /api/emails will reject every create"),
     }
 
     // Abuse alerting: a no-op when ALERT_WEBHOOK_URL is unset.
@@ -653,13 +661,14 @@ async fn main() {
         error!("Failed to start cleanup scheduler: {}", e);
     }
 
-    // Configure rate limiter: 200 requests per second per IP (DDoS protection)
-    // Note: SmartIpKeyExtractor requires proxy headers (X-Forwarded-For, X-Real-IP)
+    // Forwarded IP headers are honored only when the peer is in TRUSTED_PROXY_CIDRS.
     let governor_conf = Arc::new(
         GovernorConfigBuilder::default()
             .per_second(200) // 200 requests per second
             .burst_size(250) // Allow burst of up to 250 requests
-            .key_extractor(SmartIpKeyExtractor)
+            .key_extractor(proxy::TrustedProxyKeyExtractor(
+                trusted_proxies.as_ref().clone(),
+            ))
             .finish()
             .unwrap(),
     );
@@ -704,18 +713,24 @@ async fn main() {
         )
         .layer(governor_layer)
         .layer(middleware::from_fn_with_state(
-            access_log.clone(),
+            (access_log.clone(), trusted_proxies.clone()),
             access_log::record_request,
         ))
         .layer(middleware::from_fn(no_store))
         .layer(Extension(access_log))
+        .layer(Extension(trusted_proxies))
         .layer(Extension(turnstile))
         .with_state(db)
         .layer(cors);
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
     info!("HTTP server running on http://0.0.0.0:3000");
-    axum::serve(listener, app).await.unwrap();
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    .unwrap();
 }
 
 #[cfg(test)]
@@ -764,7 +779,9 @@ mod tests {
                 }
             }
             create_email(
+                ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))),
                 State(db),
+                Extension(Arc::new(proxy::TrustedProxyConfig::default())),
                 Extension(Arc::new(turnstile::Turnstile::disabled())),
                 headers,
                 Json(CreateEmailRequest::new(username)),

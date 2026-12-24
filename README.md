@@ -168,6 +168,7 @@ For checks without PostgreSQL, run `cargo test --workspace`.
 | `DB_NAME` | (required) | Database name |
 | `DB_PORT` | `5432` | PostgreSQL port |
 | `DB_SSLMODE` | `prefer` | `disable`, `prefer`, or `require` |
+| `TRUSTED_PROXY_CIDRS` | (empty) | Trusted proxy IPs/CIDRs allowed to supply forwarded client IP headers |
 | `MAIL_DOMAIN` | `xelio.me` | Email domain |
 | `SMTP_PORT` | `25` | SMTP port |
 | `MAX_EMAIL_SIZE_BYTES` | `2097152` | SMTP message cap; accepted range 64 KiB - 25 MiB |
@@ -210,9 +211,11 @@ with `ip`, `ua`, `status`, and `ms`, and rate-limited requests log a `rate
 limited` warning, so the Coolify log stream keeps carrying attribution data
 after the in-memory buffer rotates.
 
-Client IP is read from `X-Forwarded-For` (first entry), then `X-Real-IP`. This is
-only safe because Coolify's Traefik replaces inbound `X-Forwarded-For` with the
-peer address instead of trusting it; keep that behaviour if the proxy changes.
+The API uses the socket peer address by default. Set `TRUSTED_PROXY_CIDRS` to a
+comma-separated list of trusted proxy IPs/CIDRs to use `X-Forwarded-For` (first
+valid entry) or `X-Real-IP`. Only include proxies that overwrite or sanitize
+these headers; otherwise clients may spoof their rate-limit identity. When
+unset, forwarded headers are ignored.
 
 The buffer holds the newest 10,000 requests and resets on deploy. Geo lookup uses
 ip-api.com in batches of 100 unique IPs (max 500 per request) with a 24-hour
