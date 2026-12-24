@@ -1419,6 +1419,11 @@ mod tests {
             .route("/admin-panel/logout", post(logout))
             .route("/admin-panel/export.csv", get(export_csv))
             .layer(Extension(log))
+            .layer(Extension(Arc::new(TrustedProxyConfig::default())))
+            .layer(Extension(ConnectInfo(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                12345,
+            )))))
     }
 
     fn request(method: &str, uri: &str, body: Body, headers: &[(&str, &str)]) -> Request<Body> {
